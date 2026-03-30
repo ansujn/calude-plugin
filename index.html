@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>How to Build a Claude Code Plugin</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { height: 100%; overflow: hidden; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0a0a14; color: #e0e0e0; line-height: 1.5;
+        }
+
+        /* SLIDE DECK */
+        .deck {
+            display: flex; height: 100vh; width: max-content;
+            transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .slide {
+            width: 100vw; height: 100vh; flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center;
+            padding: 60px 64px 40px;
+            position: relative;
+        }
+        .slide:nth-child(odd) { background: #0a0a14; }
+        .slide:nth-child(even) { background: #0d0d1f; }
+        .slide-inner {
+            max-width: 1100px; width: 100%; max-height: calc(100vh - 100px);
+            overflow-y: auto; scrollbar-width: thin; scrollbar-color: #333 transparent;
+        }
+        .slide-inner::-webkit-scrollbar { width: 4px; }
+        .slide-inner::-webkit-scrollbar-thumb { background: #333; border-radius: 2px; }
+
+        /* NAV BAR */
+        .nav {
+            position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+            background: rgba(10, 10, 20, 0.95); backdrop-filter: blur(12px);
+            border-bottom: 1px solid rgba(99, 102, 241, 0.2);
+            padding: 8px 24px; display: flex; align-items: center; gap: 16px;
+        }
+        .nav-logo { font-size: 15px; font-weight: 700; color: #818cf8; white-space: nowrap; }
+        .nav-counter { font-size: 12px; color: #64748b; font-weight: 600; margin-left: auto; }
+        .nav-dots { display: flex; gap: 6px; }
+        .nav-dot {
+            width: 8px; height: 8px; border-radius: 50%;
+            background: #1e1b4b; cursor: pointer; transition: all 0.3s;
+        }
+        .nav-dot.active { background: #818cf8; transform: scale(1.3); }
+
+        /* ARROW CONTROLS */
+        .arrow {
+            position: fixed; top: 50%; transform: translateY(-50%);
+            z-index: 101; background: rgba(99, 102, 241, 0.15);
+            border: 1px solid rgba(99, 102, 241, 0.3);
+            color: #818cf8; width: 44px; height: 44px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer; font-size: 20px; font-weight: 700;
+            transition: all 0.2s; user-select: none;
+        }
+        .arrow:hover { background: rgba(99, 102, 241, 0.3); }
+        .arrow.left { left: 16px; }
+        .arrow.right { right: 16px; }
+        .arrow.hidden { opacity: 0; pointer-events: none; }
+
+        /* KEYBOARD HINT */
+        .hint {
+            position: fixed; bottom: 12px; right: 24px; z-index: 101;
+            font-size: 11px; color: #475569;
+        }
+        .hint kbd {
+            background: rgba(99, 102, 241, 0.1); border: 1px solid rgba(99, 102, 241, 0.2);
+            padding: 2px 6px; border-radius: 4px; font-family: inherit; color: #818cf8;
+        }
+
+        /* PROGRESS BAR */
+        .progress {
+            position: fixed; top: 44px; left: 0; right: 0; height: 2px;
+            background: #1e1b4b; z-index: 101;
+        }
+        .progress-fill {
+            height: 100%; background: linear-gradient(90deg, #6366f1, #8b5cf6);
+            transition: width 0.5s ease;
+        }
+
+        /* TYPOGRAPHY */
+        .badge {
+            display: inline-block;
+            background: linear-gradient(135deg, #6366f1, #8b5cf6);
+            color: white; font-size: 10px; font-weight: 700;
+            padding: 3px 12px; border-radius: 20px; margin-bottom: 12px; letter-spacing: 1.5px;
+        }
+        h1 {
+            font-size: 48px; font-weight: 900;
+            background: linear-gradient(135deg, #e0e7ff, #818cf8, #6366f1);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+            margin-bottom: 10px; line-height: 1.1;
+        }
+        h2 {
+            font-size: 32px; font-weight: 800;
+            background: linear-gradient(135deg, #e0e7ff, #818cf8);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+            margin-bottom: 6px;
+        }
+        h3 { font-size: 18px; font-weight: 700; color: #c7d2fe; margin-bottom: 8px; }
+        .subtitle { font-size: 16px; color: #94a3b8; max-width: 600px; margin-bottom: 20px; }
+
+        /* HERO */
+        .hero .slide-inner { text-align: center; display: flex; flex-direction: column; align-items: center; }
+        .hero-stats { display: flex; gap: 28px; flex-wrap: wrap; justify-content: center; margin-top: 20px; }
+        .hero-stat { text-align: center; }
+        .hero-stat-val { font-size: 40px; font-weight: 900; color: #818cf8; }
+        .hero-stat-lbl { font-size: 11px; color: #64748b; text-transform: uppercase; letter-spacing: 1px; }
+
+        /* CARDS */
+        .card-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 10px; margin-top: 12px;
+        }
+        .card {
+            background: rgba(99, 102, 241, 0.06);
+            border: 1px solid rgba(99, 102, 241, 0.15);
+            border-radius: 10px; padding: 14px;
+        }
+        .card-num {
+            display: inline-block; background: #6366f1; color: white;
+            width: 22px; height: 22px; border-radius: 50%;
+            text-align: center; line-height: 22px; font-size: 11px; font-weight: 700;
+            margin-right: 6px;
+        }
+        .card-title { font-size: 13px; font-weight: 700; color: #c7d2fe; display: inline; }
+        .card-desc { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+
+        /* WHY GRID */
+        .why-grid {
+            display: grid; grid-template-columns: repeat(4, 1fr);
+            gap: 12px; margin-top: 16px;
+        }
+        .why-card {
+            background: rgba(16, 185, 129, 0.06);
+            border: 1px solid rgba(16, 185, 129, 0.15);
+            border-radius: 10px; padding: 16px; text-align: center;
+        }
+        .why-icon { font-size: 28px; margin-bottom: 6px; }
+        .why-title { font-size: 13px; font-weight: 700; color: #34d399; }
+        .why-desc { font-size: 11px; color: #94a3b8; margin-top: 4px; }
+
+        /* CODE BLOCK */
+        .code-block {
+            background: #111827;
+            border: 1px solid rgba(99, 102, 241, 0.2);
+            border-radius: 10px; overflow: hidden; margin-top: 10px; position: relative;
+        }
+        .code-header {
+            background: rgba(99, 102, 241, 0.1);
+            padding: 8px 14px; font-size: 12px; font-weight: 600; color: #818cf8;
+            border-bottom: 1px solid rgba(99, 102, 241, 0.15);
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .code-lang {
+            font-size: 10px; color: #64748b; background: rgba(100,116,139,0.15);
+            padding: 2px 7px; border-radius: 4px;
+        }
+        .copy-btn {
+            background: rgba(99, 102, 241, 0.15); border: 1px solid rgba(99, 102, 241, 0.3);
+            color: #818cf8; padding: 3px 10px; border-radius: 4px; cursor: pointer;
+            font-size: 11px; font-weight: 600; transition: all 0.2s; margin-left: 8px;
+        }
+        .copy-btn:hover { background: rgba(99, 102, 241, 0.3); }
+        .copy-btn.copied { background: rgba(16, 185, 129, 0.2); color: #34d399; border-color: rgba(16,185,129,0.3); }
+        pre {
+            padding: 14px; overflow-x: auto; font-size: 12px; line-height: 1.45;
+            font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+            color: #e2e8f0; max-height: calc(100vh - 240px);
+        }
+        .kw { color: #c084fc; }
+        .fn { color: #60a5fa; }
+        .str { color: #34d399; }
+        .cmt { color: #64748b; font-style: italic; }
+        .dec { color: #fbbf24; }
+        .typ { color: #f472b6; }
+
+        /* TREE */
+        .tree {
+            background: #111827;
+            border: 1px solid rgba(99, 102, 241, 0.2);
+            border-radius: 10px; padding: 20px; margin-top: 12px;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            font-size: 13px; line-height: 1.7; color: #94a3b8; position: relative;
+        }
+        .tree .dir { color: #818cf8; font-weight: 600; }
+        .tree .file { color: #e2e8f0; }
+        .tree .desc { color: #64748b; font-size: 11px; }
+
+        /* FLOW */
+        .flow-steps {
+            display: flex; gap: 0; margin-top: 16px; flex-wrap: wrap; justify-content: center;
+        }
+        .flow-step {
+            background: rgba(99, 102, 241, 0.08);
+            border: 1px solid rgba(99, 102, 241, 0.2);
+            border-radius: 10px; padding: 14px 20px; min-width: 170px; text-align: center;
+        }
+        .flow-arrow { display: flex; align-items: center; color: #6366f1; font-size: 22px; padding: 0 6px; }
+        .flow-num { font-size: 24px; font-weight: 900; color: #6366f1; margin-bottom: 2px; }
+        .flow-label { font-size: 13px; font-weight: 600; color: #c7d2fe; }
+        .flow-desc { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+
+        /* TOOLS TABLE */
+        .tools-table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+        .tools-table th {
+            text-align: left; padding: 8px 12px; font-size: 11px;
+            color: #818cf8; text-transform: uppercase; letter-spacing: 1px;
+            border-bottom: 1px solid rgba(99, 102, 241, 0.2);
+        }
+        .tools-table td {
+            padding: 8px 12px; font-size: 13px; color: #e2e8f0;
+            border-bottom: 1px solid rgba(99, 102, 241, 0.08);
+        }
+        .tools-table td:first-child { font-weight: 600; color: #c7d2fe; font-family: monospace; font-size: 12px; }
+
+        /* TWO COL */
+        .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+
+        /* SETUP STEPS */
+        .setup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+        .setup-card {
+            background: rgba(99, 102, 241, 0.06);
+            border: 1px solid rgba(99, 102, 241, 0.15);
+            border-radius: 10px; padding: 16px;
+        }
+        .setup-num { font-size: 28px; font-weight: 900; color: #6366f1; margin-bottom: 4px; }
+        .setup-label { font-size: 14px; font-weight: 700; color: #c7d2fe; margin-bottom: 8px; }
+
+        /* RESPONSIVE */
+        @media (max-width: 768px) {
+            .slide { padding: 52px 18px 20px; }
+            .slide-inner { max-height: calc(100vh - 80px); }
+            h1 { font-size: 28px; }
+            h2 { font-size: 22px; }
+            h3 { font-size: 15px; }
+            .subtitle { font-size: 14px; }
+            .hero-stat-val { font-size: 28px; }
+            .hero-stats { gap: 16px; }
+            .why-grid { grid-template-columns: repeat(2, 1fr); }
+            .two-col { grid-template-columns: 1fr; }
+            .setup-grid { grid-template-columns: 1fr; }
+            .nav-dots { display: none; }
+            .nav-logo { font-size: 13px; }
+            .arrow { width: 36px; height: 36px; font-size: 16px; }
+            .arrow.left { left: 4px; }
+            .arrow.right { right: 4px; }
+            .hint { display: none; }
+            pre { font-size: 11px; }
+            .tools-table td, .tools-table th { padding: 6px 8px; font-size: 11px; }
+            .flow-step { min-width: 120px; padding: 10px 12px; }
+            .flow-arrow { font-size: 16px; padding: 0 2px; }
+        }
+
+        @media (max-width: 480px) {
+            h1 { font-size: 22px; }
+            h2 { font-size: 18px; }
+            .why-grid { grid-template-columns: 1fr 1fr; }
+            .hero-stats { gap: 12px; }
+            .hero-stat-val { font-size: 24px; }
+            .card-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav class="nav">
+    <div class="nav-logo">Claude Plugin Guide</div>
+    <div class="nav-dots" id="dots"></div>
+    <div class="nav-counter" id="counter">1 / 14</div>
+</nav>
+<div class="progress"><div class="progress-fill" id="progress"></div></div>
+
+<!-- ARROWS -->
+<div class="arrow left hidden" id="prevBtn" onclick="prev()">&#x2190;</div>
+<div class="arrow right" id="nextBtn" onclick="next()">&#x2192;</div>
+
+<!-- HINT -->
+<div class="hint"><kbd>&#x2190;</kbd> <kbd>&#x2192;</kbd> arrow keys to navigate</div>
+
+<!-- SLIDE DECK -->
+<div class="deck" id="deck">
+
+<!-- 1: HERO -->
+<section class="slide hero">
+    <div class="slide-inner">
+        <div class="badge">OPEN SOURCE GUIDE</div>
+        <h1>How to Build a<br>Claude Code Plugin</h1>
+        <p class="subtitle">From concept to working MCP server in 12 files. A complete walkthrough with real code.</p>
+        <div class="hero-stats">
+            <div class="hero-stat"><div class="hero-stat-val">12</div><div class="hero-stat-lbl">Files</div></div>
+            <div class="hero-stat"><div class="hero-stat-val">6</div><div class="hero-stat-lbl">MCP Tools</div></div>
+            <div class="hero-stat"><div class="hero-stat-val">0</div><div class="hero-stat-lbl">External Deps</div></div>
+            <div class="hero-stat"><div class="hero-stat-val">3</div><div class="hero-stat-lbl">Languages</div></div>
+        </div>
+    </div>
+</section>
+
+<!-- 2: WHAT IS A PLUGIN -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 01</div>
+        <h2>What is a Claude Plugin?</h2>
+        <p class="subtitle">A plugin extends Claude Code by giving it new tools, knowledge, and automation.</p>
+        <div class="two-col">
+            <div>
+                <div class="card" style="margin-bottom: 8px;">
+                    <div class="card-title" style="color: #818cf8; font-size: 15px;">MCP Servers</div>
+                    <div class="card-desc">Custom tools Claude can call. Connect to APIs, databases, internal systems.</div>
+                </div>
+                <div class="card" style="margin-bottom: 8px;">
+                    <div class="card-title" style="color: #34d399; font-size: 15px;">Custom Skills</div>
+                    <div class="card-desc">Markdown files that inject domain knowledge. Auto-loaded by context.</div>
+                </div>
+                <div class="card">
+                    <div class="card-title" style="color: #fbbf24; font-size: 15px;">Hooks</div>
+                    <div class="card-desc">Scripts that run before/after Claude actions. Enforce policies, validate, log.</div>
+                </div>
+            </div>
+            <div>
+                <h3>How MCP Works</h3>
+                <div class="code-block">
+                    <div class="code-header">The Protocol<span class="code-lang">concept</span></div>
+<pre>
+<span class="cmt">  Claude Code          Your MCP Server</span>
+  +----------+         +------------------+
+  |          | ------> | <span class="fn">Tool: analyze()</span>  |
+  |  Claude  |  stdio  | <span class="fn">Tool: generate()</span> |
+  |  Code    | <------ | <span class="fn">Tool: dashboard()</span>|
+  +----------+         +------------------+
+                            |
+                       Your code runs here.
+                       Access files, APIs, DBs.
+</pre>
+                </div>
+                <p style="font-size: 12px; color: #94a3b8; margin-top: 8px;">
+                    MCP = Model Context Protocol. <strong style="color: #818cf8;">USB-C for AI</strong> -- universal standard for connecting Claude to any system.
+                </p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- 3: WHY BUILD -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 02</div>
+        <h2>Why Build Your Own Plugin?</h2>
+        <p class="subtitle">Every engineering team has custom workflows that generic AI can't handle.</p>
+        <div class="why-grid">
+            <div class="why-card">
+                <div class="why-icon">&#x1F527;</div>
+                <div class="why-title">Extend, Don't Fork</div>
+                <div class="why-desc">Add capabilities without modifying Claude's core. Get upstream updates free.</div>
+            </div>
+            <div class="why-card">
+                <div class="why-icon">&#x1F3E2;</div>
+                <div class="why-title">Company-Specific</div>
+                <div class="why-desc">Your internal APIs, deploy systems, coding standards -- as Claude tools.</div>
+            </div>
+            <div class="why-card">
+                <div class="why-icon">&#x1F4E6;</div>
+                <div class="why-title">Build Once, Share</div>
+                <div class="why-desc">Package as a plugin. Distribute via Git. Entire team gets it.</div>
+            </div>
+            <div class="why-card">
+                <div class="why-icon">&#x1F9E9;</div>
+                <div class="why-title">Clean Separation</div>
+                <div class="why-desc">Core stays clean. Custom logic in plugins. Enable, disable, swap.</div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- 4: TOP 10 USE CASES -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 03</div>
+        <h2>Top 10 Plugin Ideas</h2>
+        <p class="subtitle">Real problems that plugins solve better than prompting alone.</p>
+        <div class="card-grid" style="grid-template-columns: repeat(5, 1fr);">
+            <div class="card"><span class="card-num">1</span><div class="card-title">DB Schema Explorer</div><div class="card-desc">Claude reads live schema, generates queries</div></div>
+            <div class="card"><span class="card-num">2</span><div class="card-title">PR Review Bot</div><div class="card-desc">Auto-review against configurable rules</div></div>
+            <div class="card"><span class="card-num">3</span><div class="card-title">Log Analyzer</div><div class="card-desc">Search and correlate error logs</div></div>
+            <div class="card"><span class="card-num">4</span><div class="card-title">API Contract Validator</div><div class="card-desc">Catch breaking changes in specs</div></div>
+            <div class="card"><span class="card-num">5</span><div class="card-title">Git Investigator</div><div class="card-desc">"Who knows this code best?"</div></div>
+            <div class="card"><span class="card-num">6</span><div class="card-title">Docker Helper</div><div class="card-desc">Debug containers, optimize images</div></div>
+            <div class="card"><span class="card-num">7</span><div class="card-title">Dependency Auditor</div><div class="card-desc">CVE scan, license checks, unused deps</div></div>
+            <div class="card"><span class="card-num">8</span><div class="card-title">Migration Checker</div><div class="card-desc">Block dangerous DB migrations</div></div>
+            <div class="card"><span class="card-num">9</span><div class="card-title">Secrets Scanner</div><div class="card-desc">Catch leaked API keys pre-commit</div></div>
+            <div class="card" style="border-color: rgba(16,185,129,0.3);"><span class="card-num" style="background:#10b981;">10</span><div class="card-title" style="color:#34d399;">Diagram Generator</div><div class="card-desc"><strong>We built this one.</strong></div></div>
+        </div>
+    </div>
+</section>
+
+<!-- 5: PLUGIN INTRO -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 04 -- THE BUILD</div>
+        <h2>diagram-generator-mcp</h2>
+        <p class="subtitle">Analyzes source code, generates Mermaid diagrams + interactive HTML dashboards.</p>
+        <table class="tools-table">
+            <thead><tr><th>MCP Tool</th><th>What It Does</th><th>Output</th></tr></thead>
+            <tbody>
+                <tr><td>generate_architecture_diagram</td><td>Scans packages, maps import dependencies</td><td>Mermaid flowchart</td></tr>
+                <tr><td>generate_er_diagram</td><td>Extracts structs/classes, derives relationships</td><td>Mermaid ER diagram</td></tr>
+                <tr><td>generate_sequence_diagram</td><td>Traces function call flow across files</td><td>Mermaid sequence</td></tr>
+                <tr><td>generate_dependency_graph</td><td>Builds file/package-level import graph</td><td>Mermaid graph</td></tr>
+                <tr><td>generate_diagram</td><td>Meta-tool: dispatches to any of the above</td><td>Mermaid (any)</td></tr>
+                <tr><td>generate_html_dashboard</td><td>All 4 diagrams + stats in one HTML</td><td>Interactive HTML</td></tr>
+            </tbody>
+        </table>
+        <div class="two-col" style="margin-top: 12px;">
+            <div class="card" style="text-align: center;">
+                <div style="font-size: 12px; color: #818cf8; font-weight: 600;">Languages</div>
+                <div style="font-size: 22px; font-weight: 800; color: #e2e8f0;">Go &middot; Python &middot; JS/TS</div>
+            </div>
+            <div class="card" style="text-align: center;">
+                <div style="font-size: 12px; color: #818cf8; font-weight: 600;">Parsing</div>
+                <div style="font-size: 22px; font-weight: 800; color: #e2e8f0;">100% Regex</div>
+                <div style="font-size: 11px; color: #94a3b8;">No tree-sitter, no AST library</div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- 6: DIRECTORY STRUCTURE -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 05</div>
+        <h2>Project Structure</h2>
+        <p class="subtitle">12 files: analyzers parse code, renderers generate output, server exposes tools.</p>
+        <div class="tree" id="tree-content">
+<span class="dir">diagram-generator-mcp/</span>
+&#x251C;&#x2500;&#x2500; <span class="file">pyproject.toml</span>              <span class="desc"># Package config, deps, entry point</span>
+&#x251C;&#x2500;&#x2500; <span class="file">README.md</span>                    <span class="desc"># Install + usage docs</span>
+&#x2514;&#x2500;&#x2500; <span class="dir">src/diagram_generator_mcp/</span>
+    &#x251C;&#x2500;&#x2500; <span class="file">__init__.py</span>              <span class="desc"># Package version</span>
+    &#x251C;&#x2500;&#x2500; <span class="file">server.py</span>                <span class="desc"># MCP server -- 6 tools registered</span>
+    &#x251C;&#x2500;&#x2500; <span class="dir">analyzers/</span>
+    &#x2502;   &#x251C;&#x2500;&#x2500; <span class="file">__init__.py</span>          <span class="desc"># Exports all analyzers</span>
+    &#x2502;   &#x251C;&#x2500;&#x2500; <span class="file">architecture.py</span>     <span class="desc"># Package dependency scanner</span>
+    &#x2502;   &#x251C;&#x2500;&#x2500; <span class="file">sequence.py</span>         <span class="desc"># Function call flow tracer</span>
+    &#x2502;   &#x251C;&#x2500;&#x2500; <span class="file">er_diagram.py</span>       <span class="desc"># Struct/class extractor</span>
+    &#x2502;   &#x2514;&#x2500;&#x2500; <span class="file">dependency.py</span>       <span class="desc"># Import graph builder</span>
+    &#x2514;&#x2500;&#x2500; <span class="dir">renderers/</span>
+        &#x251C;&#x2500;&#x2500; <span class="file">__init__.py</span>          <span class="desc"># Exports renderers</span>
+        &#x251C;&#x2500;&#x2500; <span class="file">mermaid.py</span>           <span class="desc"># Mermaid syntax generator</span>
+        &#x2514;&#x2500;&#x2500; <span class="file">html_dashboard.py</span>   <span class="desc"># Full HTML infographic</span>
+        </div>
+        <div class="flow-steps" style="margin-top: 20px;">
+            <div class="flow-step"><div class="flow-num">1</div><div class="flow-label">Analyzers</div><div class="flow-desc">Parse code, extract structures</div></div>
+            <div class="flow-arrow">&#x2192;</div>
+            <div class="flow-step"><div class="flow-num">2</div><div class="flow-label">Data</div><div class="flow-desc">Packages, entities, calls</div></div>
+            <div class="flow-arrow">&#x2192;</div>
+            <div class="flow-step"><div class="flow-num">3</div><div class="flow-label">Renderers</div><div class="flow-desc">Mermaid or HTML</div></div>
+            <div class="flow-arrow">&#x2192;</div>
+            <div class="flow-step"><div class="flow-num">4</div><div class="flow-label">MCP Server</div><div class="flow-desc">Claude calls tools</div></div>
+        </div>
+    </div>
+</section>
+
+<!-- 7: server.py -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 06 -- CODE</div>
+        <h2>server.py</h2>
+        <div class="code-block">
+            <div class="code-header">src/diagram_generator_mcp/server.py<span class="code-lang">Python</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-server"><span class="cmt">"""MCP server exposing diagram generation tools."""</span>
+
+<span class="kw">from</span> mcp.server.fastmcp <span class="kw">import</span> <span class="typ">FastMCP</span>
+<span class="kw">from</span> .analyzers.architecture <span class="kw">import</span> <span class="typ">ArchitectureAnalyzer</span>
+<span class="kw">from</span> .analyzers.sequence <span class="kw">import</span> <span class="typ">SequenceAnalyzer</span>
+<span class="kw">from</span> .analyzers.er_diagram <span class="kw">import</span> <span class="typ">ERDiagramAnalyzer</span>
+<span class="kw">from</span> .analyzers.dependency <span class="kw">import</span> <span class="typ">DependencyAnalyzer</span>
+<span class="kw">from</span> .renderers.mermaid <span class="kw">import</span> <span class="typ">MermaidRenderer</span>
+<span class="kw">from</span> .renderers.html_dashboard <span class="kw">import</span> <span class="fn">generate_dashboard</span>
+
+mcp = <span class="typ">FastMCP</span>(<span class="str">"diagram-generator-mcp"</span>,
+    description=<span class="str">"Analyzes code and generates Mermaid diagrams."</span>)
+
+_arch = <span class="typ">ArchitectureAnalyzer</span>()
+_seq  = <span class="typ">SequenceAnalyzer</span>()
+_er   = <span class="typ">ERDiagramAnalyzer</span>()
+_dep  = <span class="typ">DependencyAnalyzer</span>()
+_rend = <span class="typ">MermaidRenderer</span>()
+
+<span class="dec">@mcp.tool()</span>
+<span class="kw">def</span> <span class="fn">generate_architecture_diagram</span>(path: <span class="typ">str</span>) -> <span class="typ">str</span>:
+    <span class="str">"""Analyze package deps, output Mermaid flowchart."""</span>
+    <span class="kw">return</span> _rend.render_architecture(_arch.analyze(path))
+
+<span class="dec">@mcp.tool()</span>
+<span class="kw">def</span> <span class="fn">generate_er_diagram</span>(path: <span class="typ">str</span>) -> <span class="typ">str</span>:
+    <span class="str">"""Extract structs/classes, generate ER diagram."""</span>
+    <span class="kw">return</span> _rend.render_er_diagram(_er.analyze(path))
+
+<span class="dec">@mcp.tool()</span>
+<span class="kw">def</span> <span class="fn">generate_sequence_diagram</span>(path: <span class="typ">str</span>, function_name: <span class="typ">str</span>,
+                              max_depth: <span class="typ">int</span> = <span class="str">5</span>) -> <span class="typ">str</span>:
+    <span class="str">"""Trace call flow, generate sequence diagram."""</span>
+    <span class="kw">return</span> _rend.render_sequence(_seq.analyze(path, function_name, max_depth))
+
+<span class="dec">@mcp.tool()</span>
+<span class="kw">def</span> <span class="fn">generate_html_dashboard</span>(path: <span class="typ">str</span>, project_name: <span class="typ">str</span> = <span class="str">""</span>,
+    models_path: <span class="typ">str</span> = <span class="str">""</span>, sequence_function: <span class="typ">str</span> = <span class="str">"main"</span>) -> <span class="typ">str</span>:
+    <span class="str">"""Generate full HTML infographic dashboard."""</span>
+    <span class="kw">return</span> <span class="fn">generate_dashboard</span>(project_name, _arch.analyze(path),
+        _er.analyze(models_path <span class="kw">or</span> path), _seq.analyze(path, sequence_function, <span class="str">3</span>),
+        _dep.analyze(path, <span class="str">"package"</span>))
+
+<span class="kw">def</span> <span class="fn">main</span>():
+    mcp.run()
+</pre>
+        </div>
+    </div>
+</section>
+
+<!-- 8: architecture.py -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 07 -- CODE</div>
+        <h2>architecture.py</h2>
+        <div class="code-block">
+            <div class="code-header">src/diagram_generator_mcp/analyzers/architecture.py<span class="code-lang">Python</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-arch"><span class="kw">class</span> <span class="typ">ArchitectureAnalyzer</span>:
+    <span class="kw">def</span> <span class="fn">analyze</span>(self, path: <span class="typ">str</span>) -> <span class="typ">dict</span>:
+        <span class="str">"""Return {"packages": [...], "dependencies": [(from, to)]}"""</span>
+        root = Path(path).resolve()
+        packages = {}        <span class="cmt"># pkg_name -> set of files</span>
+        dependencies = set()  <span class="cmt"># (src_pkg, tgt_pkg)</span>
+
+        <span class="kw">for</span> dirpath, _, filenames <span class="kw">in</span> os.walk(root):
+            source_files = [f <span class="kw">for</span> f <span class="kw">in</span> filenames <span class="kw">if</span> Path(f).suffix <span class="kw">in</span> EXTS]
+            <span class="kw">if not</span> source_files: <span class="kw">continue</span>
+
+            pkg_name = os.path.relpath(dirpath, root)
+            packages[pkg_name] = set(source_files)
+
+            <span class="kw">for</span> fname <span class="kw">in</span> source_files:
+                content = Path(os.path.join(dirpath, fname)).read_text()
+                imports = <span class="fn">_extract_imports</span>(content, lang)
+                <span class="kw">for</span> imp <span class="kw">in</span> imports:
+                    target = <span class="fn">_resolve_import_to_package</span>(imp, pkg_name, packages)
+                    <span class="kw">if</span> target <span class="kw">and</span> target != pkg_name:
+                        dependencies.add((pkg_name, target))
+
+        <span class="kw">return</span> {<span class="str">"packages"</span>: sorted(packages), <span class="str">"dependencies"</span>: sorted(dependencies)}
+
+<span class="kw">def</span> <span class="fn">_extract_imports</span>(content, lang):
+    <span class="cmt"># Go:     import "pkg" | import ( "pkg1"\n"pkg2" )</span>
+    <span class="cmt"># Python: import x.y   | from x.y import z</span>
+    <span class="cmt"># JS/TS:  import from "mod" | require("mod")</span>
+    ...
+
+<span class="kw">def</span> <span class="fn">_resolve_import_to_package</span>(imp, current_pkg, known_packages):
+    <span class="cmt"># Map import string to a known local package</span>
+    <span class="cmt"># Go: try suffix matching on "/" segments</span>
+    <span class="cmt"># Python: try progressively shorter "." prefixes</span>
+    <span class="cmt"># JS: resolve relative "./" paths</span>
+    ...
+</pre>
+        </div>
+    </div>
+</section>
+
+<!-- 9: er_diagram.py -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 08 -- CODE</div>
+        <h2>er_diagram.py</h2>
+        <div class="code-block">
+            <div class="code-header">src/diagram_generator_mcp/analyzers/er_diagram.py<span class="code-lang">Python</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-er"><span class="kw">class</span> <span class="typ">ERDiagramAnalyzer</span>:
+    <span class="kw">def</span> <span class="fn">analyze</span>(self, path) -> <span class="typ">dict</span>:
+        <span class="str">"""Return {"entities": [...], "relationships": [...]}"""</span>
+        entities = []
+        <span class="kw">for</span> fpath <span class="kw">in</span> walk_source_files(path):
+            extracted = <span class="fn">_extract_entities</span>(content, lang)
+            entities.extend(extracted)
+        relationships = <span class="fn">_derive_relationships</span>(entities)
+        <span class="kw">return</span> {<span class="str">"entities"</span>: entities, <span class="str">"relationships"</span>: relationships}
+
+<span class="kw">def</span> <span class="fn">_extract_entities</span>(content, lang):
+    <span class="kw">if</span> lang == <span class="str">"go"</span>:
+        <span class="cmt"># type Name struct { Field Type `tag` }</span>
+        <span class="cmt"># type Name interface { Method() }</span>
+    <span class="kw">elif</span> lang == <span class="str">"python"</span>:
+        <span class="cmt"># class Name(Base): with annotations + self.field =</span>
+    <span class="kw">elif</span> lang <span class="kw">in</span> (<span class="str">"javascript"</span>, <span class="str">"typescript"</span>):
+        <span class="cmt"># class Name extends Base { } + interface Name { }</span>
+
+<span class="kw">def</span> <span class="fn">_derive_relationships</span>(entities, all_names):
+    <span class="cmt"># Field type matches entity name?</span>
+    <span class="cmt">#   []Type      -> "has_many"</span>
+    <span class="cmt">#   *Type       -> "has_one"</span>
+    <span class="cmt">#   EmbeddedName -> "embeds"</span>
+    <span class="cmt">#   class bases  -> "inherits"</span>
+</pre>
+        </div>
+    </div>
+</section>
+
+<!-- 10: sequence.py -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 09 -- CODE</div>
+        <h2>sequence.py</h2>
+        <div class="code-block">
+            <div class="code-header">src/diagram_generator_mcp/analyzers/sequence.py<span class="code-lang">Python</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-seq"><span class="kw">class</span> <span class="typ">SequenceAnalyzer</span>:
+    <span class="kw">def</span> <span class="fn">analyze</span>(self, path, function_name, max_depth=<span class="str">5</span>):
+        <span class="str">"""Return {"participants": [...], "calls": [(caller, callee, label)]}"""</span>
+
+        <span class="cmt"># Step 1: Build function map across all files</span>
+        func_map = {}  <span class="cmt"># name -> [{owner, body, lang, file}]</span>
+        <span class="kw">for</span> fpath <span class="kw">in</span> walk_source_files(path):
+            funcs = <span class="fn">_extract_functions</span>(content, lang, filepath)
+            <span class="kw">for</span> fn <span class="kw">in</span> funcs:
+                func_map.setdefault(fn[<span class="str">"name"</span>], []).append(fn)
+
+        <span class="cmt"># Step 2: Recursive trace from starting function</span>
+        participants, calls, visited = [], [], set()
+        self.<span class="fn">_trace</span>(function_name, func_map, participants, calls,
+                    visited, max_depth, depth=<span class="str">0</span>)
+        <span class="kw">return</span> {<span class="str">"participants"</span>: participants, <span class="str">"calls"</span>: calls}
+
+    <span class="kw">def</span> <span class="fn">_trace</span>(self, func_name, func_map, ...):
+        <span class="kw">if</span> depth >= max_depth <span class="kw">or</span> func_name <span class="kw">in</span> visited: <span class="kw">return</span>
+        visited.add(func_name)
+        entry = func_map[func_name][<span class="str">0</span>]
+        <span class="kw">for</span> callee <span class="kw">in</span> <span class="fn">_extract_calls</span>(entry[<span class="str">"body"</span>]):
+            calls.append((caller, callee_label, callee + <span class="str">"()"</span>))
+            self.<span class="fn">_trace</span>(callee, ...)  <span class="cmt"># recurse deeper</span>
+</pre>
+        </div>
+    </div>
+</section>
+
+<!-- 11: dependency.py -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 10 -- CODE</div>
+        <h2>dependency.py</h2>
+        <div class="code-block">
+            <div class="code-header">src/diagram_generator_mcp/analyzers/dependency.py<span class="code-lang">Python</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-dep"><span class="kw">class</span> <span class="typ">DependencyAnalyzer</span>:
+    <span class="kw">def</span> <span class="fn">analyze</span>(self, path, level=<span class="str">"file"</span>) -> <span class="typ">dict</span>:
+        <span class="str">"""Return {"nodes": [...], "edges": [(from, to)]}"""</span>
+        nodes, edges = set(), set()
+
+        <span class="kw">for</span> fpath <span class="kw">in</span> walk_source_files(path):
+            node = file_path <span class="kw">if</span> level == <span class="str">"file"</span> <span class="kw">else</span> parent_dir
+            nodes.add(node)
+            <span class="kw">for</span> imp <span class="kw">in</span> <span class="fn">_extract_imports</span>(content, lang):
+                target = <span class="fn">_classify_import</span>(imp, lang, level)
+                <span class="cmt"># Internal: resolve to local package</span>
+                <span class="cmt"># External: keep as-is (github.com/...)</span>
+                <span class="kw">if</span> target <span class="kw">and</span> target != node:
+                    nodes.add(target); edges.add((node, target))
+
+        <span class="kw">return</span> {<span class="str">"nodes"</span>: sorted(nodes), <span class="str">"edges"</span>: sorted(edges)}
+</pre>
+        </div>
+    </div>
+</section>
+
+<!-- 12: mermaid.py -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 11 -- CODE</div>
+        <h2>mermaid.py</h2>
+        <div class="code-block">
+            <div class="code-header">src/diagram_generator_mcp/renderers/mermaid.py<span class="code-lang">Python</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-mermaid"><span class="kw">class</span> <span class="typ">MermaidRenderer</span>:
+    <span class="kw">def</span> <span class="fn">render_architecture</span>(self, data) -> <span class="typ">str</span>:
+        lines = [<span class="str">"flowchart TD"</span>]
+        <span class="kw">for</span> pkg <span class="kw">in</span> data[<span class="str">"packages"</span>]:
+            lines.append(f<span class="str">"    {node_id(pkg)}[{pkg}]"</span>)
+        <span class="kw">for</span> src, tgt <span class="kw">in</span> data[<span class="str">"dependencies"</span>]:
+            lines.append(f<span class="str">"    {node_id(src)} --> {node_id(tgt)}"</span>)
+        <span class="kw">return</span> <span class="str">"\n"</span>.join(lines)
+
+    <span class="kw">def</span> <span class="fn">render_er_diagram</span>(self, data) -> <span class="typ">str</span>:
+        lines = [<span class="str">"erDiagram"</span>]
+        <span class="kw">for</span> entity <span class="kw">in</span> data[<span class="str">"entities"</span>]:
+            lines.append(f<span class="str">"    {name} {{"</span>)
+            <span class="kw">for</span> field <span class="kw">in</span> entity[<span class="str">"fields"</span>]:
+                lines.append(f<span class="str">"        {ftype} {fname}"</span>)
+            lines.append(<span class="str">"    }"</span>)
+        <span class="kw">for</span> rel <span class="kw">in</span> data[<span class="str">"relationships"</span>]:
+            lines.append(f<span class="str">"    {src} ||--o{{ {tgt} : \"{type}\""</span>)
+        <span class="kw">return</span> <span class="str">"\n"</span>.join(lines)
+
+    <span class="kw">def</span> <span class="fn">render_sequence</span>(self, data) -> <span class="typ">str</span>:
+        lines = [<span class="str">"sequenceDiagram"</span>]
+        <span class="kw">for</span> p <span class="kw">in</span> data[<span class="str">"participants"</span>]:
+            lines.append(f<span class="str">"    participant {safe_id(p)} as {p}"</span>)
+        <span class="kw">for</span> caller, callee, label <span class="kw">in</span> data[<span class="str">"calls"</span>]:
+            lines.append(f<span class="str">"    {caller}->>+{callee}: {label}"</span>)
+        <span class="kw">return</span> <span class="str">"\n"</span>.join(lines)
+</pre>
+        </div>
+    </div>
+</section>
+
+<!-- 13: pyproject.toml -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 12 -- CONFIG</div>
+        <h2>pyproject.toml</h2>
+        <div class="code-block">
+            <div class="code-header">pyproject.toml<span class="code-lang">TOML</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-toml">[<span class="fn">build-system</span>]
+requires = [<span class="str">"hatchling"</span>]
+build-backend = <span class="str">"hatchling.backends"</span>
+
+[<span class="fn">project</span>]
+name = <span class="str">"diagram-generator-mcp"</span>
+version = <span class="str">"0.1.0"</span>
+description = <span class="str">"MCP server that analyzes code and generates Mermaid diagrams"</span>
+license = <span class="str">"MIT"</span>
+requires-python = <span class="str">">=3.10"</span>
+dependencies = [<span class="str">"mcp>=1.0.0"</span>]
+
+[<span class="fn">project.scripts</span>]
+diagram-generator-mcp = <span class="str">"diagram_generator_mcp.server:main"</span>
+
+[<span class="fn">tool.hatch.build.targets.wheel</span>]
+packages = [<span class="str">"src/diagram_generator_mcp"</span>]
+</pre>
+        </div>
+    </div>
+</section>
+
+<!-- 14: SETUP -->
+<section class="slide">
+    <div class="slide-inner">
+        <div class="badge">SLIDE 13</div>
+        <h2>Setup in 3 Steps</h2>
+        <p class="subtitle">Install, configure, use. Works on any codebase.</p>
+        <div class="setup-grid">
+            <div class="setup-card">
+                <div class="setup-num">1</div>
+                <div class="setup-label">Install</div>
+                <div class="code-block">
+                    <div class="code-header">Terminal<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-install">pip install -e .
+# or: pip install diagram-generator-mcp</pre>
+                </div>
+            </div>
+            <div class="setup-card">
+                <div class="setup-num">2</div>
+                <div class="setup-label">Configure</div>
+                <div class="code-block">
+                    <div class="code-header">~/.claude/settings.json<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-config">{
+  "mcpServers": {
+    "diagram-generator": {
+      "command": "diagram-generator-mcp"
+    }
+  }
+}</pre>
+                </div>
+            </div>
+            <div class="setup-card">
+                <div class="setup-num">3</div>
+                <div class="setup-label">Use</div>
+                <div class="code-block">
+                    <div class="code-header">Ask Claude<button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+<pre id="code-use">Generate an HTML dashboard
+for /path/to/my-project
+with ER focused on
+internal/models</pre>
+                </div>
+            </div>
+        </div>
+        <div style="text-align: center; margin-top: 32px; padding: 24px; background: linear-gradient(135deg, rgba(99,102,241,0.1), rgba(139,92,246,0.1)); border: 1px solid rgba(99,102,241,0.3); border-radius: 12px;">
+            <h3 style="color: #818cf8;">12 files. 6 tools. 0 external deps.</h3>
+            <p style="color: #94a3b8; font-size: 14px; margin-top: 4px;">Point it at any Go, Python, or JS/TS project and get interactive architecture diagrams in seconds.</p>
+        </div>
+    </div>
+</section>
+
+</div><!-- /deck -->
+
+<script>
+    let current = 0;
+    const deck = document.getElementById('deck');
+    const slides = deck.querySelectorAll('.slide');
+    const total = slides.length;
+    const dotsEl = document.getElementById('dots');
+    const counter = document.getElementById('counter');
+    const progress = document.getElementById('progress');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+
+    // Create dots
+    for (let i = 0; i < total; i++) {
+        const dot = document.createElement('div');
+        dot.className = 'nav-dot' + (i === 0 ? ' active' : '');
+        dot.onclick = () => goTo(i);
+        dotsEl.appendChild(dot);
+    }
+
+    function goTo(n) {
+        current = Math.max(0, Math.min(n, total - 1));
+        deck.style.transform = `translateX(-${current * 100}vw)`;
+        // Update dots
+        dotsEl.querySelectorAll('.nav-dot').forEach((d, i) => {
+            d.classList.toggle('active', i === current);
+        });
+        counter.textContent = `${current + 1} / ${total}`;
+        progress.style.width = `${((current + 1) / total) * 100}%`;
+        prevBtn.classList.toggle('hidden', current === 0);
+        nextBtn.classList.toggle('hidden', current === total - 1);
+    }
+
+    function next() { goTo(current + 1); }
+    function prev() { goTo(current - 1); }
+
+    // Keyboard navigation
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+        if (e.key === 'Home') { e.preventDefault(); goTo(0); }
+        if (e.key === 'End') { e.preventDefault(); goTo(total - 1); }
+    });
+
+    // Touch/swipe support
+    let touchStartX = 0;
+    document.addEventListener('touchstart', (e) => { touchStartX = e.touches[0].clientX; });
+    document.addEventListener('touchend', (e) => {
+        const diff = touchStartX - e.changedTouches[0].clientX;
+        if (Math.abs(diff) > 50) { diff > 0 ? next() : prev(); }
+    });
+
+    // Copy code
+    function copyCode(btn) {
+        const codeBlock = btn.closest('.code-block');
+        const pre = codeBlock.querySelector('pre');
+        const text = pre.innerText;
+        navigator.clipboard.writeText(text).then(() => {
+            btn.textContent = 'Copied!';
+            btn.classList.add('copied');
+            setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 2000);
+        });
+    }
+</script>
+
+</body>
+</html>
